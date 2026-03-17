@@ -19,11 +19,9 @@
 void ST7735_Init(void);
 // 全屏填充颜色
 void ST7735_FillScreen(uint16_t color);
-// 显示传感器数据（温度/湿度/土壤/光照）
+// 显示传感器数据（温度/湿度/土壤/光照，均为整数）
 void ST7735_ShowSensorData(uint8_t t_int,
-                           uint8_t t_dec,
                            uint8_t h_int,
-                           uint8_t h_dec,
                            uint8_t soil_pct,
                            uint16_t lux);
 

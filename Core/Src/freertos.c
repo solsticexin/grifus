@@ -239,9 +239,8 @@ void MX_FREERTOS_Init(void) {
 void start_dht11_task(void *argument)
 {
   /* USER CODE BEGIN start_dht11_task */
-  // 流程：初始化传感器 -> 周期读取 -> 异步串口打印
+  // 流程：初始化传感器 -> 周期读取 -> 更新缓存
   DHT11_Data dht11_data = {0}; // DHT11 数据缓存
-  char uart_buf[96]; // 串口输出缓冲区
   DHT11_Init();
   /* Infinite loop */
   for(;;)
@@ -252,14 +251,6 @@ void start_dht11_task(void *argument)
     g_temp_dec = dht11_data.temperature_dec;
     g_hum_int = dht11_data.humidity_int;
     g_hum_dec = dht11_data.humidity_dec;
-    // 串口输出 DHT11 数据（异步非阻塞）
-    (void)snprintf(uart_buf, sizeof(uart_buf),
-                   "DHT11 H=%u.%u T=%u.%u\r\n",
-                   dht11_data.humidity_int,
-                   dht11_data.humidity_dec,
-                   dht11_data.temperature_int,
-                   dht11_data.temperature_dec);
-    (void)UartAsync_TrySend(&huart1, uart_buf);
     osDelay(2000);
   }
   /* USER CODE END start_dht11_task */
@@ -275,26 +266,27 @@ void start_dht11_task(void *argument)
 void start_bh1750_task(void *argument)
 {
   /* USER CODE BEGIN start_bh1750_task */
-  // 流程：初始化 -> 1 秒请求一次测量 -> 轮询结果 -> 串口打印
+  // 流程：初始化 -> 周期请求测量 -> 频繁处理状态机 -> 更新缓存
   uint16_t lux = 0; // 光照强度（lux）
-  char uart_buf[64]; // 串口输出缓冲区
+  uint32_t last_req_tick = 0U; // 上次请求时间
   // 初始化 BH1750（异步非阻塞，使用 I2C1 DMA）
   BH1750_AsyncInit();
   /* Infinite loop */
   for(;;)
   {
-    // 每 1 秒采集一次光照
-    BH1750_AsyncRequestMeasure();
+    // 每 1 秒请求一次测量
+    if ((HAL_GetTick() - last_req_tick) >= 1000U){
+      last_req_tick = HAL_GetTick();
+      BH1750_AsyncRequestMeasure();
+    }
+    // 频繁处理状态机，避免等待过久
     BH1750_AsyncProcess();
     if (BH1750_TryGetLux(&lux))
     {
       // 更新全局缓存（供显示任务使用）
       g_lux = lux;
-      // 串口输出 BH1750 数据（异步非阻塞）
-      (void)snprintf(uart_buf, sizeof(uart_buf), "BH1750 Lux=%u\r\n", lux);
-      (void)UartAsync_TrySend(&huart1, uart_buf);
     }
-    osDelay(1000);
+    osDelay(20);
   }
   /* USER CODE END start_bh1750_task */
 }
@@ -309,10 +301,9 @@ void start_bh1750_task(void *argument)
 void start_soil_task(void *argument)
 {
   /* USER CODE BEGIN start_soil_task */
-  // 流程：启动 ADC+TIM3 -> 周期读取 -> 串口打印
+  // 流程：启动 ADC+TIM3 -> 周期读取 -> 更新缓存
   uint16_t soil_raw = 0;   // 原始 ADC 值
   uint8_t soil_pct = 0;    // 湿度百分比（整数）
-  char uart_buf[64];       // 串口输出缓冲区
   // 初始化并启动土壤湿度 ADC 采样
   SoilAdc_Init();
   SoilAdc_Start();
@@ -324,11 +315,6 @@ void start_soil_task(void *argument)
     soil_pct = SoilAdc_GetPercent();
     // 更新全局缓存（供显示任务使用）
     g_soil_pct = soil_pct;
-    // 串口输出土壤湿度数据（异步非阻塞）
-    (void)snprintf(uart_buf, sizeof(uart_buf),
-                   "SOIL RAW=%u PCT=%u%%\r\n",
-                   soil_raw, soil_pct);
-    (void)UartAsync_TrySend(&huart1, uart_buf);
     osDelay(1000);
   }
   /* USER CODE END start_soil_task */
@@ -344,8 +330,7 @@ void start_soil_task(void *argument)
 void start_st7735_task(void *argument)
 {
   /* USER CODE BEGIN start_st7735_task */
-  // 流程：初始化显示 -> 周期刷新数据 -> 输出心跳
-  char uart_buf[64]; // 串口输出缓冲区
+  // 流程：初始化显示 -> 周期刷新数据
   // 初始化显示屏
   ST7735_Init();
   /* Infinite loop */
@@ -353,14 +338,9 @@ void start_st7735_task(void *argument)
   {
     // 刷新显示数据（黑底白字）
     ST7735_ShowSensorData((uint8_t)g_temp_int,
-                          (uint8_t)g_temp_dec,
                           (uint8_t)g_hum_int,
-                          (uint8_t)g_hum_dec,
                           (uint8_t)g_soil_pct,
                           (uint16_t)g_lux);
-    // 串口输出任务心跳（异步非阻塞）
-    (void)snprintf(uart_buf, sizeof(uart_buf), "ST7735 task alive\r\n");
-    (void)UartAsync_TrySend(&huart1, uart_buf);
     osDelay(1000);
   }
   /* USER CODE END start_st7735_task */
@@ -437,7 +417,7 @@ void start_tx_message_task(void *argument)
                    (uint8_t)g_fan_state,
                    (uint8_t)g_buzzer_state);
     (void)UartAsync_TrySend(&huart1, uart_buf);
-    osDelay(1000);
+    osDelay(2000);
   }
   /* USER CODE END start_tx_message_task */
 }

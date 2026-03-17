@@ -10,6 +10,7 @@
 #include "st7735_font.h"
 #include "main.h"
 #include "spi.h"
+#include <stdio.h>
 
 // 屏幕尺寸定义
 #define ST7735_WIDTH   (128U) // 屏幕宽度
@@ -141,11 +142,49 @@ static const uint8_t (*ST7735_GetDigitBitmap(char c))[2]{
   }
 }
 
-// 绘制数字字符（16x16）
-static void ST7735_DrawDigit(uint16_t x, uint16_t y, char c, uint16_t color){
-  // 流程：获取点阵 -> 绘制位图
+// 绘制数字字符（按实际点阵宽度紧凑绘制）
+static uint8_t ST7735_DrawDigitTight(uint16_t x, uint16_t y, char c, uint16_t color){
+  // 流程：扫描点阵边界 -> 紧凑绘制 -> 返回实际宽度
   const uint8_t (*bmp)[2] = ST7735_GetDigitBitmap(c); // 点阵指针
-  ST7735_DrawBitmap(x, y, (const uint8_t *)bmp, 2U, 16U, color);
+  uint8_t min_col = 16U; // 最左像素列
+  uint8_t max_col = 0U;  // 最右像素列
+  uint8_t row = 0U;
+  uint8_t col = 0U;
+
+  // 扫描得到左右边界
+  for (row = 0U; row < 16U; row++){
+    for (col = 0U; col < 16U; col++){
+      uint8_t byte_idx = (col < 8U) ? 0U : 1U;
+      uint8_t bit_idx = (uint8_t)(col % 8U);
+      uint8_t mask = (uint8_t)(0x80U >> bit_idx);
+      if (bmp[row][byte_idx] & mask){
+        if (col < min_col){
+          min_col = col;
+        }
+        if (col > max_col){
+          max_col = col;
+        }
+      }
+    }
+  }
+
+  if (min_col > max_col){
+    return 0U;
+  }
+
+  // 紧凑绘制
+  for (row = 0U; row < 16U; row++){
+    for (col = min_col; col <= max_col; col++){
+      uint8_t byte_idx = (col < 8U) ? 0U : 1U;
+      uint8_t bit_idx = (uint8_t)(col % 8U);
+      uint8_t mask = (uint8_t)(0x80U >> bit_idx);
+      if (bmp[row][byte_idx] & mask){
+        ST7735_DrawPixel((uint16_t)(x + (uint16_t)(col - min_col)), (uint16_t)(y + row), color);
+      }
+    }
+  }
+
+  return (uint8_t)(max_col - min_col + 1U);
 }
 
 // 绘制汉字（16x48）
@@ -193,38 +232,46 @@ void ST7735_FillScreen(uint16_t color){
   ST7735_Unselect();
 }
 
+// 绘制整数数值（紧凑间距）
+static void ST7735_DrawNumber(uint16_t x, uint16_t y, uint32_t value, uint16_t color){
+  // 流程：数值转字符串 -> 逐字符绘制 -> 按实际宽度前进
+  char buf[12];
+  uint8_t i = 0U;
+  uint16_t x_pos = x;
+  uint8_t w = 0U;
+
+  (void)snprintf(buf, sizeof(buf), "%lu", (unsigned long)value);
+  while (buf[i] != '\0'){
+    w = ST7735_DrawDigitTight(x_pos, y, buf[i], color);
+    if (w == 0U){
+      w = 8U;
+    }
+    x_pos = (uint16_t)(x_pos + w + 2U); // 紧凑间隔 2 像素
+    i++;
+  }
+}
+
 void ST7735_ShowSensorData(uint8_t t_int,
-                           uint8_t t_dec,
                            uint8_t h_int,
-                           uint8_t h_dec,
                            uint8_t soil_pct,
                            uint16_t lux){
-  // 流程：清屏 -> 绘制中文标题 -> 绘制数字值
+  // 流程：清屏 -> 绘制中文标题 -> 绘制数字值（整数）
   uint16_t x_num = 56U; // 数值起始 X
   ST7735_FillScreen(ST7735_COLOR_BLACK);
 
   // 温度
   ST7735_DrawChinese48(0U, 0U, ST7735_CHAR_TEMPERATURE, ST7735_COLOR_WHITE);
-  ST7735_DrawDigit(x_num, 0U, (char)('0' + (t_int / 10U)), ST7735_COLOR_WHITE);
-  ST7735_DrawDigit(x_num + 16U, 0U, (char)('0' + (t_int % 10U)), ST7735_COLOR_WHITE);
-  ST7735_DrawDigit(x_num + 32U, 0U, '.', ST7735_COLOR_WHITE);
-  ST7735_DrawDigit(x_num + 48U, 0U, (char)('0' + (t_dec % 10U)), ST7735_COLOR_WHITE);
+  ST7735_DrawNumber(x_num, 0U, (uint32_t)t_int, ST7735_COLOR_WHITE);
 
   // 湿度
   ST7735_DrawChinese48(0U, 40U, ST7735_CHAR_HUMIDITY, ST7735_COLOR_WHITE);
-  ST7735_DrawDigit(x_num, 40U, (char)('0' + (h_int / 10U)), ST7735_COLOR_WHITE);
-  ST7735_DrawDigit(x_num + 16U, 40U, (char)('0' + (h_int % 10U)), ST7735_COLOR_WHITE);
-  ST7735_DrawDigit(x_num + 32U, 40U, '.', ST7735_COLOR_WHITE);
-  ST7735_DrawDigit(x_num + 48U, 40U, (char)('0' + (h_dec % 10U)), ST7735_COLOR_WHITE);
+  ST7735_DrawNumber(x_num, 40U, (uint32_t)h_int, ST7735_COLOR_WHITE);
 
   // 土壤
   ST7735_DrawChinese48(0U, 80U, ST7735_CHAR_SOIL, ST7735_COLOR_WHITE);
-  ST7735_DrawDigit(x_num, 80U, (char)('0' + (soil_pct / 10U)), ST7735_COLOR_WHITE);
-  ST7735_DrawDigit(x_num + 16U, 80U, (char)('0' + (soil_pct % 10U)), ST7735_COLOR_WHITE);
+  ST7735_DrawNumber(x_num, 80U, (uint32_t)soil_pct, ST7735_COLOR_WHITE);
 
   // 光照
   ST7735_DrawChinese48(0U, 120U, ST7735_CHAR_LIGHT, ST7735_COLOR_WHITE);
-  ST7735_DrawDigit(x_num, 120U, (char)('0' + ((lux / 100U) % 10U)), ST7735_COLOR_WHITE);
-  ST7735_DrawDigit(x_num + 16U, 120U, (char)('0' + ((lux / 10U) % 10U)), ST7735_COLOR_WHITE);
-  ST7735_DrawDigit(x_num + 32U, 120U, (char)('0' + (lux % 10U)), ST7735_COLOR_WHITE);
+  ST7735_DrawNumber(x_num, 120U, (uint32_t)lux, ST7735_COLOR_WHITE);
 }
